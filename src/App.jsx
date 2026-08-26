@@ -1,5 +1,34 @@
 import React, { useState, useEffect, useMemo } from "react";
-import { syncRegistro } from "./lib/sheetsSync.js";
+import { syncRegistro, fetchHistorial } from "./lib/sheetsSync.js";
+
+// Configuración de fábrica: así ningún operador tiene que pegar la URL/token
+// a mano. Sigue siendo editable en Ajustes por si se cambia de Sheet.
+const DEFAULT_SHEETS_URL =
+  "https://script.google.com/macros/s/AKfycbwt13I5S4bjZLwLv4IWt-1E5A7XqwSVOiZ6qGJnsGGkK2LWmwNmJ3N9FcscbXgoE1ep/exec";
+const DEFAULT_SHEETS_TOKEN = "AGUACATITO";
+
+function mapRemoteRow(row) {
+  return {
+    id: row.id || `remote-${row.fecha}-${row.lote}-${row.anio}-${row.cosecha}`,
+    fecha: String(row.fecha).slice(0, 10),
+    cosecha: row.cosecha,
+    anio: row.anio,
+    lote: row.lote,
+    nConFruta: row.n_con_fruta,
+    muestreados: row.muestreados,
+    cv: row.cv_pct,
+    promedio: row.promedio_fruta_arbol,
+    totalFruta: row.total_fruta,
+    totalKg: row.total_kg,
+    pesoFruto: row.peso_fruto_kg,
+    confianza: row.confianza,
+    margen: row.margen_error,
+    cvAsumidoUsado: row.cv_asumido_usado,
+    synced: true,
+    syncError: null,
+    remote: true,
+  };
+}
 
 const LOTS = [
   { id: 1, nombre: "Lote 1", plantas: 1157 },
@@ -136,8 +165,10 @@ export default function App() {
   const [margen, setMargen] = useState(15);
   const [cvAsumido, setCvAsumido] = useState(50);
   const [pesoFruto, setPesoFruto] = useState(0.25);
-  const [sheetsUrl, setSheetsUrl] = useState("");
-  const [sheetsToken, setSheetsToken] = useState("");
+  const [sheetsUrl, setSheetsUrl] = useState(DEFAULT_SHEETS_URL);
+  const [sheetsToken, setSheetsToken] = useState(DEFAULT_SHEETS_TOKEN);
+  const [sincronizando, setSincronizando] = useState(false);
+  const [errorNube, setErrorNube] = useState(null);
   const [lotState, setLotState] = useState({});
   const [historial, setHistorial] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -378,6 +409,36 @@ export default function App() {
     }
   };
 
+  // Trae los registros que hayan guardado otros dispositivos, para que el
+  // historial se vea igual en cualquier celular/computadora conectados a
+  // la misma Google Sheet.
+  const cargarHistorialRemoto = async () => {
+    if (!sheetsUrl) return;
+    setSincronizando(true);
+    setErrorNube(null);
+    try {
+      const rows = await fetchHistorial(sheetsUrl, sheetsToken);
+      setHistorial((prev) => {
+        const existingIds = new Set(prev.map((h) => h.id));
+        const nuevos = (rows || []).map(mapRemoteRow).filter((r) => !existingIds.has(r.id));
+        if (nuevos.length === 0) return prev;
+        const next = [...prev, ...nuevos].sort((a, b) => (a.fecha < b.fecha ? 1 : a.fecha > b.fecha ? -1 : 0));
+        window.storage.set("fruta-historial-v2", JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+    } catch (err) {
+      setErrorNube(err.message);
+    } finally {
+      setSincronizando(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!loaded) return;
+    cargarHistorialRemoto();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loaded]);
+
   const reiniciarLote = (lotId) => {
     const key = keyFor(lotId);
     const next = { ...lotState };
@@ -543,17 +604,30 @@ export default function App() {
 
             {tab === "historial" && (
               <div>
-                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 14 }}>
+                <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 8 }}>
                   <div style={{ fontSize: 13, color: "#5A5340" }}>{historial.length} registros</div>
-                  <button style={{ ...btnGhost }} onClick={exportarCSV}>Exportar CSV</button>
+                  <div style={{ display: "flex", gap: 8 }}>
+                    <button style={{ ...btnGhost }} onClick={cargarHistorialRemoto} disabled={sincronizando}>
+                      {sincronizando ? "Actualizando…" : "↻ Actualizar desde la nube"}
+                    </button>
+                    <button style={{ ...btnGhost }} onClick={exportarCSV}>Exportar CSV</button>
+                  </div>
                 </div>
+                {errorNube && (
+                  <div style={{ fontSize: 12, color: "#C1502E", marginBottom: 10 }}>
+                    No se pudo traer el historial de la nube: {errorNube}
+                  </div>
+                )}
                 <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
                   {historial.length === 0 && <p style={{ color: "#8A8371" }}>Todavía no hay cosechas guardadas.</p>}
                   {historial.map((h) => (
                     <div key={h.id} style={{ ...cardStyle, padding: "12px 14px" }}>
                       <div style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap" }}>
                         <strong>{h.lote} — {h.cosecha} {h.anio}</strong>
-                        <span style={{ fontSize: 12, color: "#8A8371" }}>{h.fecha}</span>
+                        <span style={{ fontSize: 12, color: "#8A8371" }}>
+                          {h.remote && "☁️ "}
+                          {h.fecha}
+                        </span>
                       </div>
                       <div style={{ fontSize: 12.5, color: "#5A5340", marginTop: 4 }}>
                         {h.nConFruta} con fruta · muestreó {h.muestreados} · CV real {h.cv}% (asumido usado: {h.cvAsumidoUsado}%)

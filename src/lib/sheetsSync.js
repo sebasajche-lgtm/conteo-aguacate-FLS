@@ -13,3 +13,16 @@ export async function syncRegistro(url, token, registro) {
   }
   return data;
 }
+
+// Trae todo el historial guardado en la Google Sheet, para que cualquier
+// dispositivo pueda ver los registros que guardaron otros.
+export async function fetchHistorial(url, token) {
+  if (!url) throw new Error("Falta configurar la URL del Web App en Ajustes");
+  const sep = url.includes("?") ? "&" : "?";
+  const res = await fetch(`${url}${sep}token=${encodeURIComponent(token || "")}`);
+  const data = await res.json().catch(() => null);
+  if (!data || !data.ok) {
+    throw new Error((data && data.error) || `Respuesta inesperada (${res.status})`);
+  }
+  return data.rows;
+}
