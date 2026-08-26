@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { syncRegistro } from "./lib/sheetsSync.js";
 
 const LOTS = [
   { id: 1, nombre: "Lote 1", plantas: 1157 },
@@ -135,6 +136,8 @@ export default function App() {
   const [margen, setMargen] = useState(15);
   const [cvAsumido, setCvAsumido] = useState(50);
   const [pesoFruto, setPesoFruto] = useState(0.25);
+  const [sheetsUrl, setSheetsUrl] = useState("");
+  const [sheetsToken, setSheetsToken] = useState("");
   const [lotState, setLotState] = useState({});
   const [historial, setHistorial] = useState([]);
   const [loaded, setLoaded] = useState(false);
@@ -151,6 +154,8 @@ export default function App() {
           if (c.margen) setMargen(c.margen);
           if (c.pesoFruto) setPesoFruto(c.pesoFruto);
           if (c.cvAsumido) setCvAsumido(c.cvAsumido);
+          if (c.sheetsUrl) setSheetsUrl(c.sheetsUrl);
+          if (c.sheetsToken) setSheetsToken(c.sheetsToken);
         }
       } catch (e) {}
       try {
@@ -167,8 +172,10 @@ export default function App() {
 
   useEffect(() => {
     if (!loaded) return;
-    window.storage.set("fruta-config-v2", JSON.stringify({ confianza, margen, pesoFruto, cvAsumido })).catch(() => {});
-  }, [confianza, margen, pesoFruto, cvAsumido, loaded]);
+    window.storage
+      .set("fruta-config-v2", JSON.stringify({ confianza, margen, pesoFruto, cvAsumido, sheetsUrl, sheetsToken }))
+      .catch(() => {});
+  }, [confianza, margen, pesoFruto, cvAsumido, sheetsUrl, sheetsToken, loaded]);
 
   const persist = (next) => {
     setLotState(next);
@@ -342,10 +349,33 @@ export default function App() {
       confianza,
       margen,
       cvAsumidoUsado: cvAsumido,
+      synced: false,
+      syncError: null,
     };
     const next = [registro, ...historial];
     setHistorial(next);
     window.storage.set("fruta-historial-v2", JSON.stringify(next)).catch(() => {});
+    sincronizarRegistro(registro.id, next);
+  };
+
+  const sincronizarRegistro = async (id, listaActual) => {
+    const lista = listaActual || historial;
+    const registro = lista.find((h) => h.id === id);
+    if (!registro) return;
+    try {
+      await syncRegistro(sheetsUrl, sheetsToken, registro);
+      setHistorial((prev) => {
+        const next = prev.map((h) => (h.id === id ? { ...h, synced: true, syncError: null } : h));
+        window.storage.set("fruta-historial-v2", JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+    } catch (err) {
+      setHistorial((prev) => {
+        const next = prev.map((h) => (h.id === id ? { ...h, synced: false, syncError: err.message } : h));
+        window.storage.set("fruta-historial-v2", JSON.stringify(next)).catch(() => {});
+        return next;
+      });
+    }
   };
 
   const reiniciarLote = (lotId) => {
@@ -539,6 +569,25 @@ export default function App() {
                           style={{ background: "transparent", color: "#B0A98F", border: "none", fontSize: 12, cursor: "pointer", padding: "4px 8px" }}
                         />
                       </div>
+                      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginTop: 6 }}>
+                        {h.synced ? (
+                          <span style={{ fontSize: 11.5, fontWeight: 700, color: "#3B6D11", background: "#EAF3DE", padding: "2px 8px", borderRadius: 20 }}>
+                            ✓ En Google Sheets
+                          </span>
+                        ) : (
+                          <span style={{ fontSize: 11.5, color: "#C1502E" }}>
+                            {h.syncError ? `Sin sincronizar: ${h.syncError}` : "Sin sincronizar"}
+                          </span>
+                        )}
+                        {!h.synced && (
+                          <button
+                            style={{ ...btnGhost, fontSize: 11.5, padding: "4px 10px" }}
+                            onClick={() => sincronizarRegistro(h.id)}
+                          >
+                            Reintentar
+                          </button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -569,6 +618,28 @@ export default function App() {
                 <div>
                   <label style={labelStyle}>Peso promedio por fruto (kg)</label>
                   <input type="number" step="0.01" style={{ ...inputBase, width: "100%" }} value={pesoFruto} onChange={(e) => setPesoFruto(parseFloat(e.target.value) || 0.25)} />
+                </div>
+
+                <div style={{ marginTop: 8, paddingTop: 16, borderTop: "1px solid #E4DEC9" }}>
+                  <label style={labelStyle}>Google Sheets — respaldo automático</label>
+                  <p style={{ fontSize: 12, color: "#8A8371", marginBottom: 8 }}>
+                    Cada vez que guardas un lote en el Historial, se envía también a esta Google Sheet. Ver{" "}
+                    <code>google-apps-script/Code.gs</code> en el repo para desplegarla.
+                  </p>
+                  <label style={labelStyle}>URL del Web App (Apps Script)</label>
+                  <input
+                    placeholder="https://script.google.com/macros/s/.../exec"
+                    style={{ ...inputBase, width: "100%", marginBottom: 10 }}
+                    value={sheetsUrl}
+                    onChange={(e) => setSheetsUrl(e.target.value.trim())}
+                  />
+                  <label style={labelStyle}>Token compartido</label>
+                  <input
+                    placeholder="debe coincidir con SHARED_TOKEN en Code.gs"
+                    style={{ ...inputBase, width: "100%" }}
+                    value={sheetsToken}
+                    onChange={(e) => setSheetsToken(e.target.value)}
+                  />
                 </div>
 
                 <div style={{ marginTop: 12, paddingTop: 16, borderTop: "1px solid #E4DEC9" }}>
