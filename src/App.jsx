@@ -4,7 +4,7 @@ import { syncRegistro, fetchHistorial } from "./lib/sheetsSync.js";
 // Configuración de fábrica: así ningún operador tiene que pegar la URL/token
 // a mano. Sigue siendo editable en Ajustes por si se cambia de Sheet.
 const DEFAULT_SHEETS_URL =
-  "https://script.google.com/macros/s/AKfycbwt13I5S4bjZLwLv4IWt-1E5A7XqwSVOiZ6qGJnsGGkK2LWmwNmJ3N9FcscbXgoE1ep/exec";
+  "https://script.google.com/macros/s/AKfycbwiUMuE5aWPOYiFsnOzj2K1TI34pdu8JxBMdE3QYCDBtvr5T5f9EXZdTarhrgdFOu7S/exec";
 const DEFAULT_SHEETS_TOKEN = "AGUACATITO";
 
 function mapRemoteRow(row) {
